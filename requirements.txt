@@ -13,3 +13,12 @@ argon2-cffi==25.1.0
 #               mismo avisa de que no se use para publicar
 whitenoise==6.9.0
 waitress==3.0.2
+
+# Para produccion en Vercel (ver docs/DESPLIEGUE.md)
+#
+#   psycopg          el conector de PostgreSQL (Supabase). Solo se usa si hay
+#                    DATABASE_URL; en desarrollo sigue siendo SQLite
+#   django-storages  guarda las fotos en un bucket S3 (Supabase Storage)
+#                    cuando hay S3_BUCKET; si no, en media/ como siempre
+psycopg[binary]==3.2.13
+django-storages[s3]==1.14.6

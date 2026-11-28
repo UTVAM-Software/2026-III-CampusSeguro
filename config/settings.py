@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 from pathlib import Path
 import os
+import urllib.parse
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
@@ -115,12 +116,38 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+# EN DESARROLLO, SQLITE. EN PRODUCCION, POSTGRESQL (SUPABASE)
+#     Vercel no guarda archivos entre una peticion y otra: un db.sqlite3 ahi
+#     se perderia en cada despliegue. Por eso, si existe DATABASE_URL, la base
+#     es PostgreSQL. La URL vive SOLO en las variables de entorno de Vercel y
+#     en el .env local de quien migra; nunca en el repositorio.
+#
+#     Con Supabase se usa el pooler en modo transaccion (puerto 6543), que es
+#     el indicado para funciones serverless. Ese modo no conserva sesiones,
+#     por eso: CONN_MAX_AGE=0 (una conexion por peticion) y sin cursores del
+#     lado del servidor.
+if os.environ.get('DATABASE_URL'):
+    _db = urllib.parse.urlparse(os.environ['DATABASE_URL'])
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': _db.path.lstrip('/') or 'postgres',
+            'USER': urllib.parse.unquote(_db.username or ''),
+            'PASSWORD': urllib.parse.unquote(_db.password or ''),
+            'HOST': _db.hostname,
+            'PORT': _db.port or 5432,
+            'CONN_MAX_AGE': 0,
+            'DISABLE_SERVER_SIDE_CURSORS': True,
+            'OPTIONS': {'sslmode': 'require'},
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 
 # La cuenta de este proyecto es apps.usuarios.Usuario y no el User de Django:
@@ -253,6 +280,44 @@ STORAGES = {
     },
 }
 
+# ---- En Vercel ----
+#
+# ESTATICOS
+#     Vercel corre `collectstatic` solo y sirve /static/ desde su CDN. Admite
+#     el almacenamiento normal de Django, no el comprimido sin manifiesto de
+#     WhiteNoise, asi que ahi se usa el normal.
+#
+# FOTOS (LO QUE SUBE LA GENTE)
+#     El disco de Vercel no persiste, asi que las fotos van a un bucket S3
+#     -Supabase Storage o Clever Cloud Cellar, ambos hablan S3-. El bucket es
+#     PRIVADO: cada foto se entrega con un enlace firmado que caduca en una
+#     hora. Una foto de un reporte dice donde estuvo alguien; no puede quedar
+#     en una URL publica para siempre.
+EN_VERCEL = bool(os.environ.get('VERCEL'))
+
+if EN_VERCEL:
+    STORAGES['staticfiles'] = {
+        'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+    }
+
+if os.environ.get('S3_BUCKET'):
+    STORAGES['default'] = {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': os.environ['S3_BUCKET'],
+            'endpoint_url': os.environ.get('S3_ENDPOINT'),
+            'region_name': os.environ.get('S3_REGION'),
+            'access_key': os.environ.get('S3_ACCESS_KEY_ID'),
+            'secret_key': os.environ.get('S3_SECRET_ACCESS_KEY'),
+            'addressing_style': 'path',
+            'signature_version': 's3v4',
+            'default_acl': None,
+            'querystring_auth': True,
+            'querystring_expire': 3600,
+            'file_overwrite': False,
+        },
+    }
+
 # Archivos que sube la gente (por ahora, la foto de un reporte). Van aparte de
 # los estáticos del proyecto: estos no se escriben a mano, llegan de fuera.
 # media/ ya está en .gitignore, así que no acaban en el repositorio.
@@ -347,3 +412,17 @@ if EMAIL_BACKEND.endswith('smtp.EmailBackend') and not EMAIL_HOST:
         'Falta EMAIL_HOST. Sin servidor de correo nadie puede recuperar su '
         'contrasena, y la pantalla prometeria un mensaje que no se envia.'
     )
+
+
+# --------------------------------------------------------------------------- #
+# Detras de HTTPS (Vercel)
+# --------------------------------------------------------------------------- #
+#
+# Vercel termina el HTTPS y le pasa la peticion a Django avisando con la
+# cabecera X-Forwarded-Proto. Sin esto Django creeria que todo llega por HTTP
+# y las cookies `Secure` y la comprobacion CSRF fallarian.
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', '0'))
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = 'same-origin'
