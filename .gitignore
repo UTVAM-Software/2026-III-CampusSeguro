@@ -22,3 +22,8 @@ default_*.sqlite3
 
 # Archivos de usuario
 media/
+
+# Vercel
+.vercel/
+.env.local
+.env.produccion

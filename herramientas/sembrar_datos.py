@@ -50,10 +50,22 @@ from apps.viajes.models import UbicacionViaje, Viaje, ViajeAcompanante
 #: La contraseña de las cuentas de prueba. Es de desarrollo y está escrita
 #: aquí a propósito: así nadie tiene que adivinarla ni dictarla por chat. En
 #: una base de verdad no existiría ninguna cuenta creada por un script.
-CLAVE_DE_PRUEBA = "campus-seguro-desarrollo"
+# En produccion NO puede ser esta: esta escrita en un repositorio publico.
+# Se pasa con la variable CLAVE_DEMO y el script se niega a correr contra
+# PostgreSQL sin ella.
+CLAVE_DE_PRUEBA = os.environ.get("CLAVE_DEMO", "campus-seguro-desarrollo")
 
 
 def main():
+    from django.db import connection
+
+    if connection.vendor != "sqlite" and not os.environ.get("CLAVE_DEMO"):
+        sys.exit(
+            "Esta base no es la de desarrollo. Pon CLAVE_DEMO con una "
+            "contrasena larga y privada antes de crear cuentas aqui: la de "
+            "desarrollo esta publicada en el repositorio."
+        )
+
     # El campus de este equipo, con sus coordenadas de verdad.
     #
     # Antes eran 15, 52 -relleno, en mitad del océano Índico-. Las de ahora
